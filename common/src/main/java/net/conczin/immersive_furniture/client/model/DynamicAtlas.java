@@ -203,7 +203,7 @@ public class DynamicAtlas extends DynamicTexture {
      * Full despite plenty of free space, which only happens after freeing furniture and is fixed by repacking.
      */
     public boolean needsRepack() {
-        return full && fragmented && getUsage() < 0.5f;
+        return full && fragmented && getUsage() < 0.75f;
     }
 
     public float getUsage() {

@@ -10,8 +10,10 @@ import net.minecraft.client.resources.model.*;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -104,9 +106,11 @@ public class FurnitureModelBaker {
 
         public final Map<Integer, Supplier<CompositeBakedModel>> variations = new HashMap<>();
         public final int stateId;
+        final List<DynamicAtlas.Quad> quads;
 
         public CachedBakedModelSet(DynamicAtlas atlas, CompositeBlockModel model) {
             this.stateId = atlas.getLastStateId();
+            this.quads = atlas.currentBake;
             for (int rot = 0; rot < 360; rot += 90) {
                 for (Integer state : model.models.keySet()) {
                     int finalRot = rot;
@@ -221,6 +225,7 @@ public class FurnitureModelBaker {
                 return cachedBakedModelSet.get(yRot, state);
             } else {
                 float previousUsage = atlas.getUsage();
+                atlas.currentBake = new ArrayList<>();
                 CompositeBlockModel model = FurnitureModelFactory.getModel(data, atlas);
                 atlas.uploadIfDirty();
 
@@ -235,6 +240,7 @@ public class FurnitureModelBaker {
                     return modelSet.get(yRot, state);
                 } else {
                     atlas.knownFurniture.remove(hash);
+                    atlas.free(modelSet.quads);
                 }
             }
             return null;

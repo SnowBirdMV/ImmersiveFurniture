@@ -3,14 +3,18 @@ package net.conczin.immersive_furniture.client.model;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.conczin.immersive_furniture.Client;
 import net.conczin.immersive_furniture.Common;
+import net.conczin.immersive_furniture.client.DelayedFurnitureRenderer;
 import net.conczin.immersive_furniture.config.Config;
 import net.conczin.immersive_furniture.utils.ScopedLock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.resources.metadata.animation.FrameSize;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceMetadata;
+import net.minecraft.world.level.chunk.ChunkSource;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,15 +25,22 @@ public class DynamicAtlas extends DynamicTexture {
     public static DynamicAtlas ENTITY = new DynamicAtlas(Config.getInstance().getEntityAtlasSize(), "entity");
     public static DynamicAtlas SCRATCH = new DynamicAtlas(Config.getInstance().getScratchAtlasSize(), "scratch");
 
+    // Side length of the regions synced to the block atlas; a multiple of 16 keeps all mip levels aligned
+    public static final int TILE_SIZE = 64;
+
     public final ScopedLock bakeLock = new ScopedLock();
 
     int lastStateId;
     int uploadedStateId;
     boolean full;
+    boolean fragmented;
     int allocated;
     int size;
     ResourceLocation location;
     List<Quad> quads = new LinkedList<>();
+    List<Quad> currentBake = new ArrayList<>();
+    private final Map<String, Set<BlockPos>> placements = new HashMap<>();
+    public final Set<Integer> dirtyTiles = ConcurrentHashMap.newKeySet();
 
     public Map<String, FurnitureModelBaker.CachedBakedModelSet> knownFurniture = new ConcurrentHashMap<>();
     public Set<String> asyncRequestedFurniture = new ConcurrentSkipListSet<>();
@@ -72,6 +83,7 @@ public class DynamicAtlas extends DynamicTexture {
     }
 
     public Quad allocate(int w, int h) {
+        if (w == 0 || h == 0) return new Quad(0, 0, 0, 0);
         try (var ignored = bakeLock.acquire()) {
             // Find the best fitting quad
             Quad best = getBestQuad(w, h);
@@ -93,7 +105,9 @@ public class DynamicAtlas extends DynamicTexture {
                 }
 
                 allocated += w * h;
-                return new Quad(best.x, best.y, w, h);
+                Quad quad = new Quad(best.x, best.y, w, h);
+                currentBake.add(quad);
+                return quad;
             }
 
             full = true;
@@ -119,6 +133,55 @@ public class DynamicAtlas extends DynamicTexture {
         return best;
     }
 
+    void free(List<Quad> freed) {
+        for (Quad quad : freed) {
+            allocated -= quad.w * quad.h;
+            addFreeQuad(quad);
+        }
+    }
+
+    // Merges with neighbors sharing a full edge, so large faces keep fitting
+    private void addFreeQuad(Quad a) {
+        for (Quad b : quads) {
+            boolean row = a.y == b.y && a.h == b.h && (a.x + a.w == b.x || b.x + b.w == a.x);
+            boolean column = a.x == b.x && a.w == b.w && (a.y + a.h == b.y || b.y + b.h == a.y);
+            if (row || column) {
+                quads.remove(b);
+                addFreeQuad(new Quad(Math.min(a.x, b.x), Math.min(a.y, b.y), row ? a.w + b.w : a.w, row ? a.h : a.h + b.h));
+                return;
+            }
+        }
+        quads.add(a);
+    }
+
+    public void addPlacement(String hash, BlockPos pos) {
+        try (var ignored = bakeLock.acquire()) {
+            placements.computeIfAbsent(hash, k -> new HashSet<>()).add(pos.immutable());
+        }
+    }
+
+    /**
+     * Frees furniture no loaded chunk uses, then re-renders the furniture which did not fit before.
+     */
+    public void freeUnused(ChunkSource chunks) {
+        try (var ignored = bakeLock.acquire()) {
+            placements.values().removeIf(positions -> {
+                positions.removeIf(pos -> !chunks.hasChunk(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())));
+                return positions.isEmpty();
+            });
+
+            List<String> unused = knownFurniture.keySet().stream().filter(hash -> !placements.containsKey(hash)).toList();
+            if (unused.isEmpty()) return;
+            unused.forEach(hash -> free(knownFurniture.remove(hash).quads));
+            full = false;
+            fragmented = true;
+
+            placements.forEach((hash, positions) -> {
+                if (!knownFurniture.containsKey(hash)) positions.forEach(DelayedFurnitureRenderer.INSTANCE::delayRendering);
+            });
+        }
+    }
+
     public void clear() {
         try (var ignored = bakeLock.acquire()) {
             quads.clear();
@@ -126,12 +189,21 @@ public class DynamicAtlas extends DynamicTexture {
             allocated = 0;
             full = false;
             knownFurniture.clear();
+            placements.clear();
+            fragmented = false;
             asyncRequestedFurniture.clear();
         }
     }
 
     public boolean isFull() {
         return full;
+    }
+
+    /**
+     * Full despite plenty of free space, which only happens after freeing furniture and is fixed by repacking.
+     */
+    public boolean needsRepack() {
+        return full && fragmented && getUsage() < 0.5f;
     }
 
     public float getUsage() {
@@ -146,9 +218,14 @@ public class DynamicAtlas extends DynamicTexture {
         return size;
     }
 
-    public void setDirty() {
+    public void setDirty(Quad quad) {
         this.dirty = true;
         lastStateId++;
+        for (int x = quad.x / TILE_SIZE; x <= (quad.x + quad.w - 1) / TILE_SIZE; x++) {
+            for (int y = quad.y / TILE_SIZE; y <= (quad.y + quad.h - 1) / TILE_SIZE; y++) {
+                dirtyTiles.add(x + y * (size / TILE_SIZE));
+            }
+        }
     }
 
     public void uploadIfDirty() {

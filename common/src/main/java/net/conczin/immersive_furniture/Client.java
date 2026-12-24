@@ -58,6 +58,8 @@ public class Client {
     }
 
     private static void refreshAtlasIfFull() {
+        if (DynamicAtlas.BAKED.needsRepack()) refreshAtlas();
+
         Config config = Config.getInstance();
         if (!DynamicAtlas.BAKED.isFull() || config.disableAtlasRefreshes || atlasRefreshPromptShown) {
             return;

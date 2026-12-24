@@ -1,3 +1,8 @@
+# 0.5.1
+
+* The furniture atlas now reuses the space of furniture which is no longer loaded
+* Only changed parts of the furniture atlas are uploaded
+
 # 0.5.0
 
 * Added the mallet to quickly move furniture one pixel around

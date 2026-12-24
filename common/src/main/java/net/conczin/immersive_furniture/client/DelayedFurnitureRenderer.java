@@ -38,8 +38,12 @@ public class DelayedFurnitureRenderer {
         resetScratchAtlasIfNeeded();
         resetEntityAtlasIfNeeded();
 
-        // Re-render chunks where furniture failed to render
         Minecraft client = Minecraft.getInstance();
+        if (client.level != null && DynamicAtlas.BAKED.isFull()) {
+            DynamicAtlas.BAKED.freeUnused(client.level.getChunkSource());
+        }
+
+        // Re-render chunks where furniture failed to render
         if (client.level != null && (client.level.getDayTime() % 20 == 0 || quickCheck) && !delayedRendering.isEmpty()) {
             quickCheck = false;
 

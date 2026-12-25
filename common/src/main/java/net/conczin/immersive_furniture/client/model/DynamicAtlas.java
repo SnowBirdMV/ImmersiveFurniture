@@ -34,6 +34,7 @@ public class DynamicAtlas extends DynamicTexture {
     int uploadedStateId;
     boolean full;
     boolean fragmented;
+    boolean tooSmall;
     int allocated;
     int size;
     ResourceLocation location;
@@ -175,7 +176,11 @@ public class DynamicAtlas extends DynamicTexture {
             });
 
             List<String> unused = knownFurniture.keySet().stream().filter(hash -> !placements.containsKey(hash)).toList();
-            if (unused.isEmpty()) return false;
+            if (unused.isEmpty()) {
+                // The furniture in view alone does not fit, repacking would only reload the chunks again and again
+                if (!fragmented) tooSmall = true;
+                return false;
+            }
             unused.forEach(hash -> free(knownFurniture.remove(hash).quads));
             full = false;
             fragmented = true;
@@ -210,7 +215,7 @@ public class DynamicAtlas extends DynamicTexture {
      * Full despite plenty of free space, which only happens after freeing furniture and is fixed by repacking.
      */
     public boolean needsRepack() {
-        return full && fragmented && getUsage() < 0.75f;
+        return full && fragmented && !tooSmall && getUsage() < 0.75f;
     }
 
     public float getUsage() {

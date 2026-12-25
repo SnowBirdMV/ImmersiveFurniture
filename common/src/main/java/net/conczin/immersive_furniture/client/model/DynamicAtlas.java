@@ -162,16 +162,20 @@ public class DynamicAtlas extends DynamicTexture {
 
     /**
      * Frees furniture no loaded chunk uses, then re-renders the furniture which did not fit before.
+     *
+     * @return false if there was nothing to free
      */
-    public void freeUnused(ChunkSource chunks) {
-        try (var ignored = bakeLock.acquire()) {
+    public boolean freeUnused(ChunkSource chunks) {
+        // Never let the render thread wait for a bake, the caller tries again later
+        if (!bakeLock.tryLock()) return true;
+        try {
             placements.values().removeIf(positions -> {
                 positions.removeIf(pos -> !chunks.hasChunk(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())));
                 return positions.isEmpty();
             });
 
             List<String> unused = knownFurniture.keySet().stream().filter(hash -> !placements.containsKey(hash)).toList();
-            if (unused.isEmpty()) return;
+            if (unused.isEmpty()) return false;
             unused.forEach(hash -> free(knownFurniture.remove(hash).quads));
             full = false;
             fragmented = true;
@@ -179,6 +183,9 @@ public class DynamicAtlas extends DynamicTexture {
             placements.forEach((hash, positions) -> {
                 if (!knownFurniture.containsKey(hash)) positions.forEach(DelayedFurnitureRenderer.INSTANCE::delayRendering);
             });
+            return true;
+        } finally {
+            bakeLock.unlock();
         }
     }
 

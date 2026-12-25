@@ -2,6 +2,8 @@
 
 * The furniture atlas now reuses the space of furniture which is no longer loaded
 * Only changed parts of the furniture atlas are uploaded
+* Fixed freezes when new furniture comes into view
+* Furniture blocks no longer send a second copy of their data with every chunk
 
 # 0.5.0
 

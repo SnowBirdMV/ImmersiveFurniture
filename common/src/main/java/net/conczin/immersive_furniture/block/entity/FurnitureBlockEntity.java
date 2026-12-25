@@ -3,6 +3,7 @@ package net.conczin.immersive_furniture.block.entity;
 import net.conczin.immersive_furniture.config.Config;
 import net.conczin.immersive_furniture.data.FurnitureData;
 import net.conczin.immersive_furniture.data.FurnitureDataManager;
+import net.conczin.immersive_furniture.item.FurnitureItem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
@@ -49,6 +50,24 @@ public class FurnitureBlockEntity extends AbstractFurnitureBlockEntity implement
             // Delay loading
             hash = tag.getString(FURNITURE_HASH);
         }
+
+        // Would be parsed next, on the render thread
+        if (level != null && level.isClientSide) removeItemCopy(tag);
+    }
+
+    /**
+     * Furniture placed by older versions carries a second copy of its data, which nothing reads. It stays in the save file.
+     */
+    private static void removeItemCopy(CompoundTag tag) {
+        tag.getCompound("components").remove("immersive_furniture:furniture");
+    }
+
+    @Override
+    protected void applyImplicitComponents(DataComponentInput input) {
+        super.applyImplicitComponents(input);
+
+        // Marks the component as used, or the block entity would keep a copy
+        input.get(FurnitureItem.FURNITURE);
     }
 
     @Override
@@ -75,7 +94,9 @@ public class FurnitureBlockEntity extends AbstractFurnitureBlockEntity implement
 
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
-        return saveWithoutMetadata(registries);
+        CompoundTag tag = saveWithoutMetadata(registries);
+        removeItemCopy(tag);
+        return tag;
     }
 
     public FurnitureData getData() {
